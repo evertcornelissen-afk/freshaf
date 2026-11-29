@@ -32,6 +32,12 @@ const ID_VALID = '9203045800084';
       FRESHAF_DATA_DIR: DATA_DIR,
       SMTP_PASS: '',                 // dry-run mail: nothing leaves the machine
       WHATSAPP_VERIFY_CODES: 'off',  // the sign-up code has its own test
+      // No Google key, so the listing check stays out of this. It used to reach the live
+      // Places API, and the suite went red the day Google started matching the made-up
+      // business name to a real one with a 3-star rating (29 Nov 2026). What Google says
+      // about a rating is not this test's business; safety-rating.test.js covers that.
+      GOOGLE_MAPS_API_KEY: '',
+      GOOGLE_MAPS_BROWSER_KEY: '',
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });

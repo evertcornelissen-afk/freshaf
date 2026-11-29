@@ -682,6 +682,15 @@ router.post('/payments/stitch/webhook', async (req, res) => {
   }
   if (!order) {
     console.warn(`[FreshAF] Stitch ${event.status} for payment ${event.paymentId} matched no order.`);
+    if (event.paid) {
+      require('../mailer').adminAlert({
+        subject: `Payment received that matches no order (${event.paymentId})`,
+        lines: [
+          `Stitch reported ${event.status} for payment ${event.paymentId}${event.amountCents != null ? ` of R${(event.amountCents / 100).toFixed(2)}` : ''}, and no FreshAF order matches it.`,
+          'Someone has been charged for something we are not tracking. Find it in the Stitch dashboard by payment id, then either match it to an order by hand or refund it.',
+        ],
+      }).catch(() => {});
+    }
     return res.send('ok');
   }
   if (!event.paid) {
@@ -695,6 +704,14 @@ router.post('/payments/stitch/webhook', async (req, res) => {
   const expected = order.price_cents - (order.points_used_cents || 0);
   if (event.amountCents !== null && event.amountCents < expected) {
     console.error(`[FreshAF] Stitch paid ${event.amountCents}c for order ${order.id}, expected ${expected}c.`);
+    require('../mailer').adminAlert({
+      subject: `Short payment on order #${order.id} — not marked paid`,
+      lines: [
+        `Stitch confirmed R${(event.amountCents / 100).toFixed(2)} for order #${order.id}, which costs R${(expected / 100).toFixed(2)}.`,
+        'The order has deliberately NOT been marked paid, so no pro has been sent. The customer is out of pocket and waiting.',
+        `Stitch payment: ${event.paymentId}. Refund it, or take the difference and mark the order paid by hand.`,
+      ],
+    }).catch(() => {});
     return res.send('ok');
   }
 

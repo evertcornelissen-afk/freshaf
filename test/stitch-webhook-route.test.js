@@ -98,6 +98,8 @@ function paymentStatus(orderId) {
     const short = payload(LINK_SHORT, 'PAID', 100);
     check('underpaid webhook acknowledged', (await send('msg_short', short)).status, 200);
     check('underpaid order NOT marked paid', paymentStatus(shortOrderId).payment_status, 'unpaid');
+    await new Promise((r) => setTimeout(r, 400));
+    check('and the team is emailed about the short payment', /Short payment on order/.test(log), true);
 
     const real = await send('msg_real', good);
     check('signed webhook accepted', real.status, 200);
@@ -113,6 +115,9 @@ function paymentStatus(orderId) {
 
     const unknown = payload('LINK-NOT-OURS', 'PAID');
     check('unknown link acknowledged, not retried', (await send('msg_u', unknown)).status, 200);
+    await new Promise((r) => setTimeout(r, 600));
+    check('and a payment matching no order is reported to the team',
+      /matches no order/.test(log), true);
 
     const passed = checks.filter(Boolean).length;
     console.log(`\n${passed}/${checks.length} ${passed === checks.length ? 'PASS' : 'FAIL'}`);
