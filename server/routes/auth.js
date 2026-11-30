@@ -79,6 +79,9 @@ function mePayload(user) {
     out.home_address = user.home_address || null;
     out.home_lat = user.home_lat;
     out.home_lng = user.home_lng;
+    // Their last answer about a tap and a plug, so the booking form fills itself in.
+    out.home_has_water = user.home_has_water == null ? null : !!user.home_has_water;
+    out.home_has_power = user.home_has_power == null ? null : !!user.home_has_power;
   }
   if (user.role === 'supplier') {
     const s = supplierProfile(user.id);
@@ -93,6 +96,7 @@ function mePayload(user) {
       // sat at its 15 km default, and the next "Go online" saved 15 km over whatever the pro
       // had chosen: a pro who set 40 km silently dropped to 15 every new session.
       radius_km: s.radius_km,
+      brings_water: !!s.brings_water, brings_power: !!s.brings_power,
       services: (s.services || 'carwash').split(','),
       rating: s.rating_count ? +(s.rating_sum / s.rating_count).toFixed(1) : null,
       rating_count: s.rating_count,
@@ -153,7 +157,7 @@ router.post('/register', registerLimit, (req, res) => {
   capFields(req.body, PERSON);
   const { role, name, email, phone, password, home_address, home_lat, home_lng, accept_terms,
     business_name, id_number, reg_number, vat_number, vehicle_reg, service_area, equipment_notes, services, detailing_intent,
-    lat, lng, radius_km,
+    lat, lng, radius_km, brings_water, brings_power,
     bank_name, bank_account, bank_branch, vehicles, equipment, phone_code } = req.body || {};
 
   // Structured onboarding data: multiple vehicles + itemised equipment.
@@ -261,15 +265,17 @@ router.post('/register', registerLimit, (req, res) => {
     const baseLng = baseLat != null && typeof lng === 'number' && Number.isFinite(lng) && lng >= -180 && lng <= 180 ? lng : null;
     const baseRadius = typeof radius_km === 'number' && radius_km > 0 ? Math.min(200, Math.max(1, radius_km)) : null;
     db.prepare(`INSERT INTO suppliers (user_id, business_name, id_number, reg_number, vat_number, vehicle_reg, service_area, equipment_notes, services,
-                bank_name, bank_account, bank_branch, vehicles_json, equipment_json, detailing_intent, lat, lng, radius_km)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+                bank_name, bank_account, bank_branch, vehicles_json, equipment_json, detailing_intent, lat, lng, radius_km,
+                brings_water, brings_power)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(userId, business_name.trim(), secrets.encryptField(id_number.trim()),
         reg_number?.trim() || null, vat_number?.trim() || null, vehicleSummary,
         service_area?.trim() || null, equipmentSummary, supplierServices.join(','),
         bank_name?.trim() || null, secrets.encryptField(bank_account?.trim() || null),
         secrets.encryptField(bank_branch?.trim() || null),
         JSON.stringify(cleanVehicles), JSON.stringify(cleanEquipment), wantsDetailing,
-        baseLat == null || baseLng == null ? null : baseLat, baseLat == null ? null : baseLng, baseRadius);
+        baseLat == null || baseLng == null ? null : baseLat, baseLat == null ? null : baseLng, baseRadius,
+        brings_water === true ? 1 : 0, brings_power === true ? 1 : 0);
     if (phoneProved) {
       db.prepare("UPDATE users SET phone_verified_at = datetime('now') WHERE id = ?").run(userId);
       db.prepare('DELETE FROM signup_phone_codes WHERE phone = ?').run(phoneProved);

@@ -209,12 +209,20 @@ addColumn('users', 'terms_accepted_at TEXT');
 addColumn('users', 'home_address TEXT');
 addColumn('users', 'home_lat REAL');
 addColumn('users', 'home_lng REAL');
+// Last answer to "is there a tap / a plug?", so a regular customer is not asked twice.
+addColumn('users', 'home_has_water INTEGER');
+addColumn('users', 'home_has_power INTEGER');
 addColumn('suppliers', "services TEXT NOT NULL DEFAULT 'carwash'");
 addColumn('suppliers', 'vehicles_json TEXT');
 // Ticked "I also do detailing" on the application form. It is an intention, not an
 // approval: detailing only reaches a pro once an admin approves their photos.
 addColumn('suppliers', 'detailing_intent INTEGER NOT NULL DEFAULT 0');
 addColumn('suppliers', 'equipment_json TEXT');
+// What a pro carries with them. A mobile washer without a tank needs the customer's tap,
+// and one without a generator needs their plug. Default 0 = needs the customer's supply,
+// which is the safe assumption for every pro who signed up before 30 Nov 2026.
+addColumn('suppliers', 'brings_water INTEGER NOT NULL DEFAULT 0');
+addColumn('suppliers', 'brings_power INTEGER NOT NULL DEFAULT 0');
 addColumn('suppliers', 'bank_name TEXT');
 addColumn('suppliers', 'bank_account TEXT');
 addColumn('suppliers', 'bank_branch TEXT');
@@ -592,6 +600,8 @@ addColumn('quote_requests', 'return_lng REAL');
 addColumn('quote_requests', 'return_notes TEXT');
 addColumn('quote_requests', 'return_receiver TEXT');
 addColumn('quote_requests', 'return_window_start TEXT');
+addColumn('quote_requests', 'has_water INTEGER');
+addColumn('quote_requests', 'has_power INTEGER');
 addColumn('quotes', 'return_leg_fee_cents INTEGER NOT NULL DEFAULT 0');
 addColumn('quotes', 'return_distance_km REAL');
 addColumn('orders', 'return_address TEXT');
@@ -600,6 +610,8 @@ addColumn('orders', 'return_lng REAL');
 addColumn('orders', 'return_notes TEXT');
 addColumn('orders', 'return_receiver TEXT');
 addColumn('orders', 'return_window_start TEXT');
+addColumn('orders', 'has_water INTEGER');
+addColumn('orders', 'has_power INTEGER');
 addColumn('orders', 'return_leg_fee_cents INTEGER NOT NULL DEFAULT 0');
 // "Out for delivery" sits between laundering and delivered. orders.status has a CHECK list
 // that cannot change without rebuilding the live table, so the stage is recorded by time

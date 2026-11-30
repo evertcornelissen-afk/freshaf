@@ -34,6 +34,8 @@ function orderPublic(order) {
   // "Out for delivery" is recorded by time (see db.js) and shown as a status of its own.
   const shownStatus = status === 'in_progress' && order.out_for_delivery_at ? 'out_for_delivery' : status;
   return { id, service, package: pkg, vehicle, price_cents, address, lat, lng, notes,
+    has_water: order.has_water, has_power: order.has_power,
+    needs_supply: !!require('./pricing').SERVICES[service]?.onSite,
     payment_method, payment_status, status: shownStatus, created_at, accepted_at, completed_at, supplier,
     return_to: order.return_address ? {
       address: order.return_address, lat: order.return_lat, lng: order.return_lng,

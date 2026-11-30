@@ -321,6 +321,18 @@ router.post('/base', (req, res) => {
     WHERE user_id = ?`).run(lat, lng, radius, req.user.id);
   res.json({ ok: true });
 });
+// What the pro brings with them. Answering it is what lets them be sent to an address
+// with no tap or no plug; until they do, they are treated as needing both (30 Nov 2026).
+router.post('/supply', (req, res) => {
+  const { brings_water, brings_power } = req.body || {};
+  if (typeof brings_water !== 'boolean' || typeof brings_power !== 'boolean') {
+    return res.status(400).json({ error: 'Answer both: do you bring your own water, and your own power?' });
+  }
+  db.prepare('UPDATE suppliers SET brings_water = ?, brings_power = ? WHERE user_id = ?')
+    .run(brings_water ? 1 : 0, brings_power ? 1 : 0, req.user.id);
+  res.json({ ok: true, brings_water, brings_power });
+});
+
 router.post('/online', requireApproved, (req, res) => {
   const { online, lat, lng, radius_km } = req.body || {};
   if (online && balance.isBlocked(req.user.id)) {
@@ -544,6 +556,7 @@ router.get('/quote-requests', requireApproved, (req, res) => {
   // A request this pro declined is gone from their list for good (it used to stay, so
   // Decline looked like it did nothing).
   const requests = rows.filter((r) => mine.includes(r.service) && r.my_quote_status !== 'declined'
+    && quotes.canSupply(r, me)
     && (!offline || quotes.needsAcceptance(r))).map((r) => {
     const distance = dispatch.haversineKm(r.lat, r.lng, me.lat, me.lng);
     if (distance > limit) return null;
@@ -558,6 +571,10 @@ router.get('/quote-requests', requireApproved, (req, res) => {
       unit_label: svc?.unitLabel || '',
       address: r.address,
       notes: r.notes,
+      // So a pro with no tank knows before they accept whether they can work there.
+      has_water: r.has_water,
+      has_power: r.has_power,
+      needs_supply: quotes.needsSupply(r.service),
       return_to: r.return_address ? {
         address: r.return_address, notes: r.return_notes, receiver: r.return_receiver,
         window_start: r.return_window_start,
@@ -599,6 +616,9 @@ router.post('/quote-requests/:id/quote', requireApproved, (req, res) => {
     AND (SELECT is_demo FROM users WHERE id = r.customer_id) = (SELECT is_demo FROM users WHERE id = ?)`)
     .get(req.params.id, req.user.id);
   if (!request) return res.status(409).json({ error: 'That request is no longer open' });
+  if (!quotes.canSupply(request, me)) {
+    return res.status(400).json({ error: 'This address has no tap or no plug point, and you have not said you bring your own. Update "What you bring with you" if that has changed.' });
+  }
   // Booked requests can be answered offline; "as soon as possible" ones need the pro online.
   if (!me.online && !quotes.needsAcceptance(request)) return res.status(400).json({ error: 'Go online before quoting' });
   const expired = db.prepare("SELECT datetime('now') > ? AS x").get(request.expires_at).x;

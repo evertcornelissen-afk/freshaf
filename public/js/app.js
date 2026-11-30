@@ -256,6 +256,7 @@ function setService(key) {
   const copy = SVC_COPY[key];
   el('h-book').innerHTML = `${icon(key === 'laundry' ? 'shirt' : key === 'detailing' ? 'spark' : 'droplet')} ${copy.book}`;
   applyBookAhead();
+  applySupplyBlock();
   refreshPaymentMethods();
   el('unit-heading').textContent = pricing.services[key].unitLabel;
   el('where-heading').textContent = copy.where;
@@ -503,6 +504,39 @@ function whenLabel(scheduledFor) {
 
 // Booked-ahead services (detailing) have no "as soon as possible": the slot picker is the
 // only choice. Switching back to car wash or laundry gives the choice back.
+
+/* ---------- what is at the address (30 Nov 2026) ----------
+   A mobile pro without a tank runs off the customer's tap, and without a generator off
+   their plug. Asking here means nobody is sent to a job they cannot do. Only for work
+   done at the address: laundry is collected, so it never asks. */
+function supplyNeeded() {
+  return !!pricing?.services?.[svc]?.on_site;
+}
+
+function supplyAnswer(name) {
+  const picked = document.querySelector(`input[name=${name}]:checked`);
+  return picked ? picked.value === 'yes' : null;
+}
+
+function applySupplyBlock() {
+  const block = el('supply-block');
+  if (!block) return;
+  block.classList.toggle('hidden', !supplyNeeded());
+  if (!supplyNeeded()) return;
+  // Pre-filled from their last booking, so a regular customer answers this once.
+  const preset = (name, value) => {
+    if (value == null || document.querySelector(`input[name=${name}]:checked`)) return;
+    const box = document.querySelector(`input[name=${name}][value=${value ? 'yes' : 'no'}]`);
+    if (box) box.checked = true;
+  };
+  preset('water', me?.home_has_water);
+  preset('power', me?.home_has_power);
+}
+
+document.querySelectorAll('input[name=water], input[name=power]').forEach((r) => {
+  r.onchange = () => invalidateQuotes(); // a different address setup is a different job
+});
+
 function applyBookAhead() {
   const ahead = !!pricing?.services?.[svc]?.book_ahead;
   const asap = document.querySelector('input[name=when][value=asap]');
@@ -579,6 +613,11 @@ el('btn-get-quotes').onclick = () => withBusy(el('btn-get-quotes'), 'Asking pros
       : 'Pick a package, a size, your location and an address first.');
     return;
   }
+  if (supplyNeeded() && (supplyAnswer('water') === null || supplyAnswer('power') === null)) {
+    showError('order-error', 'Tell us whether there is a tap and a plug point at this address — it decides which pros can take the job.');
+    el('supply-block')?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    return;
+  }
   try {
     const r = await api('/api/quote-requests', {
       method: 'POST',
@@ -587,6 +626,7 @@ el('btn-get-quotes').onclick = () => withBusy(el('btn-get-quotes'), 'Asking pros
         address: el('order-address').value, lat: sel.lat, lng: sel.lng,
         notes: el('order-notes').value,
         scheduled_for: scheduledValue(),
+        ...(supplyNeeded() ? { has_water: supplyAnswer('water'), has_power: supplyAnswer('power') } : {}),
         return_to: returnOn() ? {
           enabled: true, address: el('return-address').value, lat: ret.lat, lng: ret.lng,
           notes: el('return-notes').value, receiver: el('return-receiver').value,

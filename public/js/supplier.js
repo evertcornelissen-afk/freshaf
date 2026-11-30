@@ -693,8 +693,12 @@ async function route() {
   else { el('detailing-card-status').classList.add('hidden'); el('detailing-card-status').innerHTML = ''; }
   // A pro waiting on approval can already set their prices (detailing included, once they
   // have applied for it), so nothing is left to do on the day they are approved.
-  if (s.status === 'pending') { movePricesCard('prices-slot'); renderPrices().catch(() => {}); renderBaseCard(); }
-  else { movePricesCard(null); el('base-card')?.classList.add('hidden'); }
+  if (s.status === 'pending') {
+    movePricesCard('prices-slot'); renderPrices().catch(() => {}); renderBaseCard();
+    moveSupplyCard('supply-slot'); renderSupply();
+  } else {
+    movePricesCard(null); el('base-card')?.classList.add('hidden'); moveSupplyCard(null);
+  }
   const heading = el('status-heading'); const detail = el('status-detail'); const ic = el('status-icon');
   if (s.status === 'pending' && (s.info_needed || []).length) {
     // Pending, but we are waiting on them — say so here rather than leaving them to
@@ -757,6 +761,7 @@ async function enterDash() {
     el('radius-km').value = me.supplier.radius_km;
     el('radius-label').textContent = me.supplier.radius_km + ' km';
   }
+  moveSupplyCard(null); renderSupply();
   movePricesCard(null); // back in the dashboard if a review page borrowed it
   await renderPrices(); // the job cards name packages from this catalogue
   renderDetailing('detailing-card').catch(() => {});
@@ -920,6 +925,48 @@ el('btn-base-save').onclick = () => withBusy(el('btn-base-save'), 'Saving…', a
     ok.style.display = 'block';
   } catch (e) { showError('base-error', e.message); }
 });
+
+/* ---------- what the pro brings (30 Nov 2026) ----------
+   Mirrors the price card: one card, moved into the review page while an application is
+   open and back onto the dashboard once they are approved. */
+function moveSupplyCard(slotId) {
+  const card = el('supply-card');
+  if (!card) return;
+  if (slotId) {
+    const slot = el(slotId);
+    if (!slot) return;
+    if (card.parentElement !== slot) slot.appendChild(card);
+    card.style.maxWidth = '520px'; card.style.margin = '18px auto 0';
+  } else {
+    const home = el('supply-home');
+    if (home && card.previousElementSibling !== home) home.insertAdjacentElement('afterend', card);
+    card.style.maxWidth = ''; card.style.margin = '';
+  }
+}
+
+function renderSupply() {
+  const s = me?.supplier;
+  if (!s) return;
+  if (el('sup-brings-water')) el('sup-brings-water').checked = !!s.brings_water;
+  if (el('sup-brings-power')) el('sup-brings-power').checked = !!s.brings_power;
+}
+
+el('btn-supply-save').onclick = () => withBusy(el('btn-supply-save'), 'Saving…', async () => {
+  try {
+    const body = {
+      brings_water: !!el('sup-brings-water').checked,
+      brings_power: !!el('sup-brings-power').checked,
+    };
+    await api('/api/supplier/supply', { method: 'POST', body });
+    if (me.supplier) { me.supplier.brings_water = body.brings_water; me.supplier.brings_power = body.brings_power; }
+    el('supply-error').textContent = '';
+    const ok = el('supply-ok');
+    ok.textContent = body.brings_water && body.brings_power
+      ? 'Saved. You can be sent to any address, with or without a tap and a plug.'
+      : 'Saved. We will only send you addresses that have what you need.';
+    ok.style.display = 'block';
+  } catch (e) { showError('supply-error', e.message); }
+});
 function setPin(lat, lng) {
   loc = { lat, lng };
   map.pin(lat, lng);
@@ -972,6 +1019,7 @@ async function refreshOffers() {
       <p class="muted small-text" style="margin-top:8px">${icon('pin')} ${escapeHtml(o.order.address)}</p>
       <p class="small-text" style="margin-top:5px">${jobWhat(o.order)} · ${o.order.payment_method === 'cash' ? `Collect ${rand(o.order.amount_due_cents)} cash` : 'Paid online'}${o.order.callout_fee_cents > 0 ? ` · incl. ${rand(o.order.callout_fee_cents)} callout` : ''}</p>
       ${o.order.notes ? `<p class="muted small-text">Note: ${escapeHtml(o.order.notes)}</p>` : ''}
+      ${supplyLine(o.order)}
       <div class="row mt">
         <button class="small" data-action="acceptOffer" data-arg="${o.offer_id}">Accept job</button>
         <button class="ghost small" data-action="declineOffer" data-arg="${o.offer_id}">Decline</button>
@@ -997,6 +1045,15 @@ const NEXT_LABEL = {
   laundry: { accepted: 'Start collection run', en_route: 'Collected — start laundering', in_progress: 'Laundered — out for delivery' },
 };
 // Turn-by-turn in the phone's own maps app.
+// Only shown for work done at the customer's address; laundry is collected, so it never
+// applies there. A tick is what IS there, not what the pro needs.
+function supplyLine(o) {
+  if (!o?.needs_supply) return '';
+  const chip = (on, yes, no) => `<span class="pill ${on === 1 ? 'ok' : 'bad'}" style="margin-right:6px">${on === 1 ? yes : no}</span>`;
+  if (o.has_water == null && o.has_power == null) return '';
+  return `<div style="margin-top:6px">${chip(o.has_water, 'Tap on site', 'No tap')}${chip(o.has_power, 'Plug on site', 'No plug')}</div>`;
+}
+
 const navLink = (lat, lng, label) => (lat == null ? '' : `<a class="btn secondary small" target="_blank" rel="noopener"
   href="https://www.google.com/maps/dir/?api=1&destination=${lat},${lng}&travelmode=driving">${icon('pin')} ${label}</a>`);
 
@@ -1084,6 +1141,7 @@ async function refreshJobs() {
         </div>
         ${o.scheduled_for ? `<p class="small-text" style="margin-top:6px;color:var(--accent-dim);font-weight:700">${icon('clock')} Booked for ${wallLabel(bookedWall(o.scheduled_for))}</p>` : ''}
         ${jobAddresses(o)}
+        ${supplyLine(o)}
         <p class="small-text" style="margin-top:5px">${jobWhat(o)} · ${o.payment_method === 'cash' ? `Collect ${rand(o.amount_due_cents)} cash on completion` : 'Paid online'}${o.callout_fee_cents > 0 ? ` · incl. ${rand(o.callout_fee_cents)} callout` : ''}${o.return_leg_fee_cents > 0 ? ` · incl. ${rand(o.return_leg_fee_cents)} return trip` : ''}</p>
         ${o.notes ? `<p class="muted small-text">Note: ${escapeHtml(o.notes)}</p>` : ''}
         ${o.status === 'out_for_delivery'
@@ -1249,6 +1307,7 @@ async function refreshRequests() {
           <div class="muted small-text">${escapeHtml(r.unit_name)} · ${r.distance_km} km away</div>
           <div class="muted small-text">${escapeHtml(r.address)}</div>
           ${r.notes ? `<div class="muted small-text">Note: ${escapeHtml(r.notes)}</div>` : ''}
+          ${supplyLine(r)}
           ${r.return_to ? `<div class="muted small-text"><strong>Return to:</strong> ${escapeHtml(r.return_to.address)} (${r.return_to.distance_km} km from you) · from ${escapeHtml(r.return_to.window_start || '')}</div>` : ''}
         </div>
         <span class="pill ${quoted ? 'ok' : 'warn'}">${pill}</span>
@@ -1472,6 +1531,7 @@ el('btn-register').onclick = () => withBusy(el('btn-register'), 'Submitting appl
         lat: regLoc.lat, lng: regLoc.lng, radius_km: Number(el('reg-radius').value),
         vehicles: collectVehicles(), equipment: collectEquipment(),
         services, detailing_intent: !!el('svc-detailing')?.checked, accept_terms: true,
+        brings_water: !!el('reg-brings-water')?.checked, brings_power: !!el('reg-brings-power')?.checked,
         phone_code: regPhone.canSkip ? undefined : el('reg-code').value.trim(),
         bank_name: el('reg-bank').value, bank_account: el('reg-account').value, bank_branch: el('reg-branch').value,
       },

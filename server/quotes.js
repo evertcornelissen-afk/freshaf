@@ -147,6 +147,7 @@ function demoPros(request) {
   return db.prepare(`
     SELECT s.user_id, s.business_name, s.lat, s.lng, s.radius_km, s.rating_sum, s.rating_count,
            u.name AS pro_name, u.phone, u.phone_verified_at, s.alert_whatsapp,
+           s.brings_water, s.brings_power,
            (SELECT price_cents FROM supplier_prices sp
              WHERE sp.user_id = s.user_id AND sp.service = ? AND sp.package = ?) AS listed_price_cents
     FROM suppliers s
@@ -160,6 +161,44 @@ function demoPros(request) {
   }));
 }
 
+
+/* ---------- water and power on site (30 Nov 2026) ----------
+   A mobile washer without a tank needs the customer's tap, and one without a generator
+   needs their plug. Sending a pro to an address that has neither wastes their fuel and
+   ends in a refund, so a pro who needs a supply the address does not have is never asked.
+   Services done away from the customer (laundry is collected) are unaffected. */
+function needsSupply(service) {
+  return !!SERVICES[service]?.onSite;
+}
+
+// Unknown means the customer was never asked (a phone still on the app build before this
+// existed), so it changes nothing: that request behaves exactly as it did before. Only an
+// explicit "no tap" or "no plug" keeps a pro away.
+function canSupply(request, pro) {
+  if (!needsSupply(request.service)) return true;
+  const water = request.has_water !== 0 || pro.brings_water === 1;
+  const power = request.has_power !== 0 || pro.brings_power === 1;
+  return water && power;
+}
+
+// Why nobody can come, in the customer's words, or null when that is not the reason.
+// Only ever says this when pros ARE nearby and the supply is the single thing stopping
+// them — "no pros in your area" is a different answer and not the customer's to fix.
+function supplyShortfall(request) {
+  if (!needsSupply(request.service)) return null;
+  if (isDemoUser(request.customer_id)) return null;
+  const near = eligiblePros({ ...request, has_water: 1, has_power: 1 });
+  if (!near.length) return null;
+  if (near.some((p) => canSupply(request, p))) return null;
+  const missing = [];
+  if (request.has_water === 0) missing.push('a tap');
+  if (request.has_power === 0) missing.push('a plug point');
+  if (!missing.length) return null;
+  return `The pros near you need ${missing.join(' and ')} on site, and none of them carries `
+    + 'the kit to work without it. Point us at an address that has '
+    + `${missing.join(' and ')}, or try again once a pro with their own tank or generator covers your area.`;
+}
+
 function eligiblePros(request) {
   if (isDemoUser(request.customer_id)) return demoPros(request);
   const { maxRadius } = settings();
@@ -171,6 +210,7 @@ function eligiblePros(request) {
   const rows = db.prepare(`
     SELECT s.user_id, s.business_name, s.lat, s.lng, s.radius_km, s.rating_sum, s.rating_count,
            u.name AS pro_name, u.phone, u.phone_verified_at, s.alert_whatsapp,
+           s.brings_water, s.brings_power,
            (SELECT price_cents FROM supplier_prices sp
              WHERE sp.user_id = s.user_id AND sp.service = ? AND sp.package = ?) AS listed_price_cents
     FROM suppliers s
@@ -188,6 +228,7 @@ function eligiblePros(request) {
     // A pro is only asked if the customer is inside the radius THEY chose.
     const limit = Math.min(r.radius_km || maxRadius, maxRadius);
     if (distance > limit) return null;
+    if (!canSupply(request, r)) return null;
     return { ...r, distance };
   }).filter(Boolean);
 }
@@ -450,4 +491,5 @@ module.exports = {
   tellCustomerAccepted, utcToWall,
   openRequest, listQuotes, insertQuote, notifyCustomer, getRequest,
   eligiblePros, calloutFor, settings, expireStale, quotePublic, serviceLabel, whenLabel,
+  needsSupply, canSupply, supplyShortfall,
 };

@@ -486,6 +486,72 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     check('once the clearance is in, the customer sees Top Tier', ttQuote()?.top_tier, true);
     check('and the Top Tier pro is listed first, above a cheaper quote without the badge',
       [r.json.quotes.length, r.json.quotes[0].supplier_id === ttPro.id], [2, true]);
+
+    // ---- water and power on site (30 Nov 2026) ----
+    // A mobile washer without a tank runs off the customer's tap. Sending one to an
+    // address with no tap wastes their fuel and ends in a refund, so they are not asked.
+    // Everyone here lives in Bloemfontein, far from the Cape Town pros above, so these
+    // checks neither see them nor change what they are offered.
+    const BFN = { lat: -29.09, lng: 26.16 };
+    const parkIn = (user, at) => db.prepare('UPDATE suppliers SET lat = ?, lng = ? WHERE user_id = ?')
+      .run(at.lat, at.lng, user.id);
+    const brings = (user, water, power) => db.prepare(
+      'UPDATE suppliers SET brings_water = ?, brings_power = ? WHERE user_id = ?')
+      .run(water ? 1 : 0, power ? 1 : 0, user.id);
+
+    const tapPro = mkUser('supplier', 'BFN Tap Washer', 'carwash');
+    TOKENS.set(tapPro.id, auth.signUser(tapPro));
+    parkIn(tapPro, BFN);
+    const bfnCust = mkUser('customer', 'BFN Customer');
+    TOKENS.set(bfnCust.id, auth.signUser(bfnCust));
+    const askBfn = (body) => call(bfnCust, '/api/quote-requests', 'POST', {
+      service: 'carwash', package: 'express', vehicle: 'sedan',
+      address: '1 Nelson Mandela Dr, Bloemfontein', ...BFN, ...body });
+    const quotedBy = (reqId, pro) => db.prepare(
+      'SELECT 1 FROM quotes WHERE request_id = ? AND supplier_id = ?').get(reqId, pro.id);
+    const seenBy = async (pro, reqId) => (await call(pro, '/api/supplier/quote-requests'))
+      .json.requests.some((x) => x.id === reqId);
+
+    check('a new pro is assumed to need a tap and a plug',
+      db.prepare('SELECT brings_water w, brings_power p FROM suppliers WHERE user_id = ?').get(tapPro.id),
+      { w: 0, p: 0 });
+
+    r = await askBfn({ has_water: true, has_power: true });
+    check('with a tap and a plug there, the job reaches them', r.status, 200);
+    check('and they can see it', await seenBy(tapPro, r.json.request_id), true);
+
+    r = await askBfn({ has_water: false, has_power: true });
+    check('with no tap, the booking is refused rather than failing on the day', r.status, 400);
+    check('and the customer is told exactly what is missing',
+      /need a tap on site/.test(r.json.error || ''), true);
+    check('nothing is said about power, which is there',
+      /plug point/.test(r.json.error || ''), false);
+
+    // The same job, once a pro who carries water is nearby.
+    const tankPro = mkUser('supplier', 'BFN Tank Washer', 'carwash');
+    TOKENS.set(tankPro.id, auth.signUser(tankPro));
+    parkIn(tankPro, BFN);
+    brings(tankPro, true, true);
+    r = await askBfn({ has_water: false, has_power: false });
+    check('a pro with a tank and a generator takes the tapless job', r.status, 200);
+    const noSupplyReq = r.json.request_id;
+    check('the self-sufficient pro is asked', await seenBy(tankPro, noSupplyReq), true);
+    check('the one who needs a tap is NOT asked', await seenBy(tapPro, noSupplyReq), false);
+    check('and cannot be quoted for it either', !quotedBy(noSupplyReq, tapPro), true);
+
+    // What a pro says about themselves.
+    r = await call(tapPro, '/api/supplier/supply', 'POST', { brings_water: 'maybe' });
+    check('a half-answer about kit is refused', r.status, 400);
+    r = await call(tapPro, '/api/supplier/supply', 'POST', { brings_water: true, brings_power: true });
+    check('a pro can say they carry their own water and power', r.status, 200);
+    r = await askBfn({ has_water: false, has_power: false });
+    check('and the job they could not take before now reaches them',
+      await seenBy(tapPro, r.json.request_id), true);
+
+    // Laundry is collected, so none of this applies to it.
+    r = await call(bfnCust, '/api/quote-requests', 'POST', { service: 'laundry', package: 'wash_fold',
+      vehicle: 'small', address: '1 Nelson Mandela Dr, Bloemfontein', ...BFN });
+    check('laundry never asks about a tap', r.status, 200);
   } catch (e) {
     console.log('ERROR', e); checks.push(false);
   } finally {

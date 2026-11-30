@@ -5,6 +5,8 @@ const SERVICES = {
     name: 'Car Wash',
     providerNoun: 'washer',
     unitLabel: 'Vehicle type',
+    // Done at the customer's address, so water and power on site decide who can take it.
+    onSite: true,
     packages: {
       express:    { key: 'express',    name: 'Express Wash',     desc: 'Exterior hand wash & dry',                        base: 18000, eta: 'about 30 min' },
       wash_vac:   { key: 'wash_vac',   name: 'Wash & Vacuum',    desc: 'Exterior wash, dry, interior vacuum & wipe-down', base: 28000, eta: 'about 50 min' },
@@ -28,6 +30,7 @@ const SERVICES = {
     providerNoun: 'detailer',
     unitLabel: 'Vehicle type',
     bookAhead: true,
+    onSite: true,
     // Paid by card only (Evert, 21 Nov 2026): R900+ is too much for a pro to carry in cash.
     cardOnly: true,
     packages: {
@@ -98,6 +101,7 @@ function catalog(openKeys = SERVICE_KEYS) {
       key, name: svc.name, providerNoun: svc.providerNoun, unitLabel: svc.unitLabel,
       book_ahead: !!svc.bookAhead,
       card_only: !!svc.cardOnly,
+      on_site: !!svc.onSite,
       packages: Object.values(svc.packages).map((p) => ({ ...p, quote_only: !!p.quoteOnly })),
       units: Object.values(svc.units),
     };

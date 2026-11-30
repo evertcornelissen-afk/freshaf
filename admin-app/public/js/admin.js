@@ -281,6 +281,9 @@ async function refreshSuppliers() {
         ${s.cash_blocked ? '<br><span class="pill bad" style="margin-top:5px">cash limit</span>' : ''}
         ${s.online ? '<br><span class="pill ok live" style="margin-top:5px">online</span>' : ''}
         ${s.status === 'approved' && !s.has_base ? '<br><span class="pill bad" style="margin-top:5px">no home base</span>' : ''}
+        ${s.brings_water || s.brings_power
+          ? `<br><span class="pill ok" style="margin-top:5px">brings ${[s.brings_water ? 'water' : null, s.brings_power ? 'power' : null].filter(Boolean).join(' + ')}</span>`
+          : '<br><span class="muted small-text">needs a tap and a plug</span>'}
         ${s.detailing ? `<br><span class="pill ${s.detailing.status === 'approved' ? 'ok' : s.detailing.status === 'pending' ? 'warn' : 'bad'}" style="margin-top:5px">detailing ${s.detailing.status}</span>` : ''}
         ${s.cash_owed_cents > 0 ? `<br><span class="muted small-text">holds ${rand(s.cash_owed_cents)} cash</span>` : ''}
         ${s.rating ? `<br><span class="muted small-text">${starInline} ${s.rating} (${s.rating_count})</span>` : ''}</td>

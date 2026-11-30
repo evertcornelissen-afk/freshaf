@@ -240,6 +240,22 @@
       <input id="order-address" placeholder="e.g. 12 Main Road, Suburb, City — complex gate code 1234">
       <label id="notes-label">Notes for the pro (optional)</label>
       <input id="order-notes" placeholder="e.g. White Hilux, keys with security">
+      <!-- Most mobile pros run off the customer's tap and plug. Asked here, next to the
+           address, because it decides who can take the job at all (30 Nov 2026). -->
+      <div id="supply-block" class="hidden">
+        <label style="margin-top:14px">What is at this address?</label>
+        <p class="muted small-text" style="margin-top:-2px">Most pros use your tap and your plug. Tell us what is there and we only send you pros who can actually do the job.</p>
+        <label class="small-text" style="margin-top:10px">Is there an outside tap the pro can use?</label>
+        <div class="seg" id="water-seg">
+          <label><input type="radio" name="water" value="yes"><span>Yes, there's a tap</span></label>
+          <label><input type="radio" name="water" value="no"><span>No tap</span></label>
+        </div>
+        <label class="small-text" style="margin-top:12px">Is there a plug point the pro can reach?</label>
+        <div class="seg" id="power-seg">
+          <label><input type="radio" name="power" value="yes"><span>Yes, there's a plug</span></label>
+          <label><input type="radio" name="power" value="no"><span>No plug</span></label>
+        </div>
+      </div>
 
       <!-- Laundry only: bring it back somewhere else (an office, a parent's house). -->
       <div id="return-block" class="hidden">

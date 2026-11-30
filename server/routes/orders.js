@@ -232,7 +232,8 @@ function parseReturn(body, service, pkg, scheduledFor) {
 
 router.post('/quote-requests', authRequired('customer'), requestLimit, (req, res) => {
   capFields(req.body, { address: 200, notes: 300 });
-  const { service, package: pkg, vehicle, address, lat, lng, notes, scheduled_for } = req.body || {};
+  const { service, package: pkg, vehicle, address, lat, lng, notes, scheduled_for,
+    has_water, has_power } = req.body || {};
   if (!SERVICE_KEYS.includes(service)) return res.status(400).json({ error: 'Choose a service' });
   const customerRow = db.prepare('SELECT id, is_demo FROM users WHERE id = ?').get(req.user.id);
   if (!quotes.serviceOpen(service, customerRow)) {
@@ -257,6 +258,22 @@ router.post('/quote-requests', authRequired('customer'), requestLimit, (req, res
   const ret = parseReturn(req.body, service, pkg, sched.value);
   if (ret.error) return res.status(400).json({ error: ret.error });
 
+  // Water and power at the address. A pro without a tank or a generator cannot work
+  // without them, so this is asked before anyone is sent and never guessed.
+  // An app build older than this question sends neither, and is left exactly as it was:
+  // stored unanswered, nobody filtered out, nothing blocked. The web app always asks.
+  let water = null; let power = null;
+  if (quotes.needsSupply(service) && typeof has_water === 'boolean' && typeof has_power === 'boolean') {
+    water = has_water ? 1 : 0;
+    power = has_power ? 1 : 0;
+    // Remembered, so a regular customer is not asked the same thing every time.
+    db.prepare('UPDATE users SET home_has_water = ?, home_has_power = ? WHERE id = ?')
+      .run(water, power, req.user.id);
+    const shortfall = quotes.supplyShortfall({ service, lat, lng, scheduled_for: sched.value,
+      package: pkg, customer_id: req.user.id, has_water: water, has_power: power });
+    if (shortfall) return res.status(400).json({ error: shortfall });
+  }
+
   // Pros must never get the same job twice. "As soon as possible": one open request per
   // service, so asking again replaces the last one. Booked: a customer may book several (two
   // cars, Saturday and Sunday), so only an identical booking is replaced.
@@ -276,10 +293,10 @@ router.post('/quote-requests', authRequired('customer'), requestLimit, (req, res
   // "as soon as possible" one for the normal quote window.
   const aheadExpiry = sched.value ? quotes.bookedExpiry(service, sched.value) : null;
   const info = db.prepare(`
-    INSERT INTO quote_requests (customer_id, service, package, vehicle, address, lat, lng, notes, scheduled_for, expires_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now', '+' || ? || ' minutes')))`)
+    INSERT INTO quote_requests (customer_id, service, package, vehicle, address, lat, lng, notes, scheduled_for, has_water, has_power, expires_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(?, datetime('now', '+' || ? || ' minutes')))`)
     .run(req.user.id, service, pkg, vehicle, address.trim(), lat, lng,
-      (notes || '').slice(0, 300) || null, sched.value, aheadExpiry, windowMin);
+      (notes || '').slice(0, 300) || null, sched.value, water, power, aheadExpiry, windowMin);
 
   if (ret.value) {
     db.prepare(`UPDATE quote_requests SET return_address = ?, return_lat = ?, return_lng = ?,
@@ -372,7 +389,8 @@ router.post('/quotes/:id/accept', authRequired('customer'), async (req, res) => 
 
   const q = db.prepare(`SELECT q.*, r.customer_id, r.service, r.package, r.vehicle,
       r.address, r.lat, r.lng, r.notes, r.scheduled_for, r.status AS request_status, r.id AS request_id,
-      r.return_address, r.return_lat, r.return_lng, r.return_notes, r.return_receiver, r.return_window_start
+      r.return_address, r.return_lat, r.return_lng, r.return_notes, r.return_receiver, r.return_window_start,
+      r.has_water, r.has_power
     FROM quotes q JOIN quote_requests r ON r.id = q.request_id
     WHERE q.id = ? AND r.customer_id = ?`).get(req.params.id, req.user.id);
   if (!q) return res.status(404).json({ error: 'Quote not found' });
@@ -446,14 +464,15 @@ router.post('/quotes/:id/accept', authRequired('customer'), async (req, res) => 
   const info = db.prepare(`INSERT INTO orders
     (customer_id, supplier_id, service, package, vehicle, price_cents, callout_fee_cents,
      points_used_cents, supplier_price_cents, platform_fee_cents, requested_supplier_id,
-     address, lat, lng, notes, payment_method, payment_status, status, accepted_at, scheduled_for)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+     address, lat, lng, notes, payment_method, payment_status, status, accepted_at, scheduled_for,
+     has_water, has_power)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(req.user.id, (isCash || paidByPoints) ? q.supplier_id : null,
       q.service, q.package, q.vehicle, q.total_cents, q.callout_fee_cents, pointsUsed,
       q.supplier_price_cents, q.platform_fee_cents, q.supplier_id,
       q.address, q.lat, q.lng, q.notes, payment_method, paymentStatus, status,
       (isCash || paidByPoints) ? new Date().toISOString().slice(0, 19).replace('T', ' ') : null,
-      q.scheduled_for);
+      q.scheduled_for, q.has_water ?? null, q.has_power ?? null);
   const orderId = Number(info.lastInsertRowid);
   if (q.return_address) {
     db.prepare(`UPDATE orders SET return_address = ?, return_lat = ?, return_lng = ?, return_notes = ?,
@@ -488,6 +507,7 @@ router.post('/quotes/:id/accept', authRequired('customer'), async (req, res) => 
 
 router.post('/orders', authRequired('customer'), async (req, res) => {
   const { service, package: pkg, vehicle, address, lat, lng, notes, payment_method, use_points,
+    has_water: directWater, has_power: directPower,
     supplier_id } = req.body || {};
   if (!SERVICE_KEYS.includes(service)) return res.status(400).json({ error: 'Choose a service' });
   // Detailing only goes through quotes (a booked slot, priced by the detailer); this
@@ -551,11 +571,13 @@ router.post('/orders', authRequired('customer'), async (req, res) => {
   const info = db.prepare(`INSERT INTO orders
     (customer_id, service, package, vehicle, price_cents, callout_fee_cents, points_used_cents,
      supplier_price_cents, platform_fee_cents, requested_supplier_id,
-     address, lat, lng, notes, payment_method, payment_status, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+     address, lat, lng, notes, payment_method, payment_status, status, has_water, has_power)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(req.user.id, service, pkg, vehicle, price, callout.fee_cents, pointsUsed,
       supplierPrice, fee, chosen.user_id,
-      address.trim(), lat, lng, notes?.trim() || null, payment_method, paymentStatus, status);
+      address.trim(), lat, lng, notes?.trim() || null, payment_method, paymentStatus, status,
+      quotes.needsSupply(service) ? (directWater ? 1 : 0) : null,
+      quotes.needsSupply(service) ? (directPower ? 1 : 0) : null);
   const orderId = Number(info.lastInsertRowid);
   const order = db.prepare('SELECT * FROM orders WHERE id = ?').get(orderId);
 
